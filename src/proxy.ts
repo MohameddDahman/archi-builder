@@ -13,5 +13,10 @@ export function proxy(request: NextRequest) {
 }
 
 export const config = {
-  matcher: ["/((?!_next|api|images|brand|favicon.ico|icon|.*\\..*).*)"],
+  // The proxy runs as a server function on every path it matches, so it only
+  // matches paths it can act on. Paths that already start with a locale, or
+  // with admin/print, return untouched above, so they are skipped here.
+  matcher: [
+    "/((?!_next|api|images|brand|favicon.ico|icon|.*\\..*|(?:en|ar|admin|print)(?:/|$)).*)",
+  ],
 };
