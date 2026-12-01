@@ -8,34 +8,77 @@ import type { Id } from "@convex/_generated/dataModel";
 import { seed } from "@/lib/content/seed";
 import { useSite } from "@/lib/content/store";
 import { adminMutation, errorText } from "@/lib/admin/session";
+import { UPLOAD_COPIES, addCopies } from "@/lib/photo-sizes";
 import { Button, Field, IconButton, useToast } from "./ui";
 
-/** Downscale and re-encode an upload as WebP (JPEG where the browser can't write WebP). */
-export async function compressImage(file: File, max = 2400, quality = 0.85): Promise<Blob> {
-  if (!file.type.startsWith("image/")) throw new Error("not-image");
-  if (file.size > 25 * 1024 * 1024) throw new Error("too-large");
-  const bitmap = await createImageBitmap(file);
-  const scale = Math.min(1, max / Math.max(bitmap.width, bitmap.height));
-  const canvas = document.createElement("canvas");
-  canvas.width = Math.round(bitmap.width * scale);
-  canvas.height = Math.round(bitmap.height * scale);
-  canvas.getContext("2d")!.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
-  const encode = (type: string) => new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, type, quality));
-  const webp = await encode("image/webp");
+/** Draws `source` at `width` x `height`, halving first so a big jump down stays sharp. */
+function drawScaled(source: CanvasImageSource & { width: number; height: number }, width: number, height: number) {
+  let current: CanvasImageSource & { width: number; height: number } = source;
+  const step = (w: number, h: number) => {
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.max(1, Math.round(w));
+    canvas.height = Math.max(1, Math.round(h));
+    const ctx = canvas.getContext("2d")!;
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = "high";
+    ctx.drawImage(current, 0, 0, canvas.width, canvas.height);
+    return canvas;
+  };
+  while (current.width / 2 >= width && current.height / 2 >= height) current = step(current.width / 2, current.height / 2);
+  return step(width, height);
+}
+
+/** WebP, or JPEG where the browser can't write WebP. */
+async function encode(canvas: HTMLCanvasElement, quality: number): Promise<Blob> {
+  const as = (type: string) => new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, type, quality));
+  const webp = await as("image/webp");
   if (webp && webp.type === "image/webp") return webp;
-  const jpeg = await encode("image/jpeg");
+  const jpeg = await as("image/jpeg");
   if (!jpeg) throw new Error("encode");
   return jpeg;
 }
 
-/** Put an image in Convex file storage; returns the address the site shows it from. */
-export async function uploadImage(file: File): Promise<string> {
-  const blob = await compressImage(file);
+/**
+ * Downscale and re-encode an upload, with smaller copies for phones and
+ * thumbnails (src/lib/photo-sizes.ts), so the site never has to resize it.
+ */
+export async function compressImage(
+  file: File,
+  max = 2400,
+  quality = 0.85,
+): Promise<{ blob: Blob; copies: Array<{ width: number; blob: Blob }> }> {
+  if (!file.type.startsWith("image/")) throw new Error("not-image");
+  if (file.size > 25 * 1024 * 1024) throw new Error("too-large");
+  const bitmap = await createImageBitmap(file);
+  const scale = Math.min(1, max / Math.max(bitmap.width, bitmap.height));
+  const full = drawScaled(bitmap, bitmap.width * scale, bitmap.height * scale);
+  bitmap.close();
+  const blob = await encode(full, quality);
+  const copies = [];
+  for (const width of UPLOAD_COPIES) {
+    if (width >= full.width) break;
+    copies.push({ width, blob: await encode(drawScaled(full, width, (full.height * width) / full.width), 0.8) });
+  }
+  return { blob, copies };
+}
+
+/** One file into Convex file storage; returns the address it is shown from. */
+async function store(blob: Blob): Promise<string> {
   const postUrl = await adminMutation(api.admin.uploadUrl, {});
   const res = await fetch(postUrl, { method: "POST", headers: { "Content-Type": blob.type }, body: blob });
   if (!res.ok) throw new Error("upload");
   const { storageId } = (await res.json()) as { storageId: Id<"_storage"> };
   return await adminMutation(api.admin.fileUrl, { storageId });
+}
+
+/** Put an image and its smaller copies in Convex file storage; returns the address the site shows it from. */
+export async function uploadImage(file: File): Promise<string> {
+  const { blob, copies } = await compressImage(file);
+  const [url, stored] = await Promise.all([
+    store(blob),
+    Promise.all(copies.map(async (copy) => ({ width: copy.width, url: await store(copy.blob) }))),
+  ]);
+  return addCopies(url, stored);
 }
 
 const uploadError = (e: unknown) => {

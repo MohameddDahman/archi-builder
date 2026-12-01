@@ -1,17 +1,39 @@
 import type { NextConfig } from "next";
 
+const CONVEX_URL = process.env.NEXT_PUBLIC_CONVEX_URL;
+
 const nextConfig: NextConfig = {
   images: {
-    // Keep each resized photo for 31 days. The default for remote photos is
-    // one hour, after which the next view resizes it again - and every resize
-    // counts against the account's 5,000 a month on Vercel's free plan. A
-    // Convex file never changes (a new upload gets a new address), so a month
-    // is safe.
-    minimumCacheTTL: 2678400,
-    qualities: [60, 75, 85],
-    formats: ["image/avif", "image/webp"],
-    // Photos uploaded from the site manager live in Convex file storage.
-    remotePatterns: [{ protocol: "https", hostname: "**.convex.cloud", pathname: "/api/storage/**" }],
+    // Photographs are sized ahead of time, never by Vercel's image optimiser:
+    // the loader picks a stored size (src/lib/image-loader.ts). Keep the widths
+    // in step with scripts/size-images.mjs and src/lib/photo-sizes.ts.
+    loader: "custom",
+    loaderFile: "./src/lib/image-loader.ts",
+    deviceSizes: [480, 828, 1200, 1920],
+    imageSizes: [240],
+  },
+  async rewrites() {
+    if (!CONVEX_URL) return [];
+    return {
+      // Before the pages and the language redirect.
+      beforeFiles: [{ source: "/files/:id([\\w-]+)", destination: `${CONVEX_URL}/api/storage/:id` }],
+      afterFiles: [],
+      fallback: [],
+    };
+  },
+  async headers() {
+    return [
+      {
+        // A stored file never changes - a new upload gets a new id - so
+        // Vercel's CDN keeps it for a year and Convex serves it about once.
+        source: "/files/:path*",
+        headers: [
+          { key: "x-vercel-enable-rewrite-caching", value: "1" },
+          { key: "Vercel-CDN-Cache-Control", value: "public, max-age=31536000, immutable" },
+          { key: "Cache-Control", value: "public, max-age=31536000, immutable" },
+        ],
+      },
+    ];
   },
 };
 

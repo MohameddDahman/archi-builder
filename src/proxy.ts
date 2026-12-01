@@ -15,8 +15,9 @@ export function proxy(request: NextRequest) {
 export const config = {
   // The proxy runs as a server function on every path it matches, so it only
   // matches paths it can act on. Paths that already start with a locale, or
-  // with admin/print, return untouched above, so they are skipped here.
+  // with admin/print, return untouched above, so they are skipped here, and so
+  // are uploaded photographs (/files/, see next.config.ts).
   matcher: [
-    "/((?!_next|api|images|brand|favicon.ico|icon|.*\\..*|(?:en|ar|admin|print)(?:/|$)).*)",
+    "/((?!_next|api|images|files/|brand|favicon.ico|icon|.*\\..*|(?:en|ar|admin|print)(?:/|$)).*)",
   ],
 };

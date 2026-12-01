@@ -47,3 +47,6 @@ next-env.d.ts
 
 # convex cli temp files
 .convex-tmp/
+
+# photographs sized before each build (scripts/size-images.mjs)
+/public/images/_sized/
