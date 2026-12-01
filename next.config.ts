@@ -21,6 +21,15 @@ const nextConfig: NextConfig = {
       fallback: [],
     };
   },
+  async redirects() {
+    // The bare domain, sent to a language by Vercel's routing instead of the
+    // proxy - a server function on every first visit. Same rule as the proxy:
+    // Arabic when it is the browser's first language, else English.
+    return [
+      { source: "/", has: [{ type: "header", key: "accept-language", value: "ar(?:[-;,].*)?" }], destination: "/ar", permanent: false },
+      { source: "/", destination: "/en", permanent: false },
+    ];
+  },
   async headers() {
     return [
       {
